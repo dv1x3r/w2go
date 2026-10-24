@@ -198,10 +198,11 @@ WITH objects AS (
             'type', col.[type],
             'notnull', col.[notnull],
             'default', col.[dflt_value],
-            'pk', col.[pk]
+            'pk', col.[pk],
+            'hidden', col.[hidden]
           )
         )
-        FROM pragma_table_info(t.[name]) col
+        FROM pragma_table_xinfo(t.[name], t.[schema]) col
       )
     ) AS obj
   FROM pragma_database_list db

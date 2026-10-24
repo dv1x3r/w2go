@@ -164,12 +164,33 @@ export function createSqlExplorerLayout(opts = {}) {
     }
   }
 
+  const hiddenColumnLabels = {
+    1: 'HIDDEN',
+    2: 'GENERATED VIRTUAL',
+    3: 'GENERATED STORED',
+  }
+
+  const hiddenColumnIcons = {
+    1: 'fa fa-eye-slash',
+    2: 'fa fa-calculator',
+    3: 'fa fa-calculator',
+  }
+
   function buildSelectRowsQuery(dbName, dbTable, dbColumns) {
     const quote = value => `"${String(value).replaceAll('"', '""')}"`
     const database = quote(dbName)
     const table = quote(dbTable)
-    const columns = dbColumns.map(col => `\t${quote(col.name)}`).join(',\n')
+    // virtual table hidden columns are skipped, same as SELECT *
+    const columns = dbColumns
+      .filter(col => col.hidden !== 1)
+      .map(col => `\t${quote(col.name)}`)
+      .join(',\n')
     return `SELECT\n${columns}\nFROM ${database}.${table}\nLIMIT 1000;`
+  }
+
+  function buildColumnText(col) {
+    const details = [col.type, col.notnull ? 'NOT NULL' : undefined, hiddenColumnLabels[col.hidden]].filter(Boolean)
+    return details.length > 0 ? `${col.name} (${details.join(', ')})` : col.name
   }
 
   function setSchemaSidebar(schema) {
@@ -199,8 +220,8 @@ export function createSqlExplorerLayout(opts = {}) {
             query: buildSelectRowsQuery(db.name, object.name, object.columns),
             nodes: object.columns.map((col, colIndex) => ({
               id: `db-${dbIndex}-${type}-${objectIndex}-col-${colIndex}`,
-              text: `${col.name}${col.type || col.notnull ? ` (${[col.type, col.notnull ? 'NOT NULL' : undefined].filter(Boolean).join(', ')})` : ''}`,
-              icon: col.pk ? 'fa fa-key' : 'fa',
+              text: buildColumnText(col),
+              icon: col.pk ? 'fa fa-key' : hiddenColumnIcons[col.hidden] ?? 'fa',
             })),
           })),
         })),
