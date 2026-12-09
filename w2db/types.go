@@ -7,7 +7,7 @@ import (
 
 // QueryExecer is the database interface required by this package.
 //
-// It is satisfied by *sql.DB and *sql.Tx.
+// It is satisfied by *sql.DB, *sql.Conn and *sql.Tx.
 type QueryExecer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

@@ -2,7 +2,6 @@ package w2db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -23,30 +22,12 @@ func SaveGrid[T any](db QueryExecer, req w2.SaveGridRequest[T], opts SaveGridOpt
 // SaveGridContext saves all changed grid rows and returns the total affected
 // row count.
 //
-// When db is a *sql.DB, SaveGridContext opens a transaction around all row
-// updates. When db is already a *sql.Tx, it uses that transaction directly.
+// When db is a *sql.DB or *sql.Conn, SaveGridContext opens a transaction around
+// all row updates. When db is already a *sql.Tx, it uses that transaction directly.
 func SaveGridContext[T any](ctx context.Context, db QueryExecer, req w2.SaveGridRequest[T], opts SaveGridOptions[T]) (int, error) {
-	// save requires a transaction for multiple row update,
-	// but SQLite does not support nested transactions,
-	// so begin one if db is not already a *sql.Tx transaction
-	if sqlDB, ok := db.(*sql.DB); ok {
-		// fmt.Println("begin tx")
-		tx, err := sqlDB.BeginTx(ctx, nil)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-
-		affected, err := saveGridContext(ctx, tx, req, opts)
-		if err != nil {
-			return 0, err
-		}
-
-		return affected, tx.Commit()
-	} else {
-		// db is already a *sql.Tx transaction
-		return saveGridContext(ctx, db, req, opts)
-	}
+	return withTx(ctx, db, func(tx QueryExecer) (int, error) {
+		return saveGridContext(ctx, tx, req, opts)
+	})
 }
 
 func saveGridContext[T any](ctx context.Context, db QueryExecer, req w2.SaveGridRequest[T], opts SaveGridOptions[T]) (int, error) {

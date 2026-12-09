@@ -51,15 +51,8 @@ func SelectContext[T any](ctx context.Context, db QueryExecer, opts SelectOption
 		return nil, errors.New("opts.Scan is required")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	query, args := opts.Query, opts.Args
 	if opts.Build != nil {
@@ -140,15 +133,8 @@ func SelectRowContext[T any](ctx context.Context, db QueryExecer, opts SelectRow
 		return record, false, errors.New("opts.Scan is required")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	query, args := opts.Query, opts.Args
 	if opts.Build != nil {
@@ -161,7 +147,7 @@ func SelectRowContext[T any](ctx context.Context, db QueryExecer, opts SelectRow
 	row := db.QueryRowContext(ctx, query, args...)
 	if err := opts.Scan(row, &record); err != nil {
 		traceSQL(ctx, logger, begin, query, args, err)
-		if err != sql.ErrNoRows {
+		if !errors.Is(err, sql.ErrNoRows) {
 			return record, false, fmt.Errorf("scan: %w", err)
 		} else {
 			return record, false, nil

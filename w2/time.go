@@ -51,6 +51,14 @@ func (t UnixTime) Value() (driver.Value, error) {
 	return t.UTC().Unix(), nil
 }
 
+// MarshalJSON implements json.Marshaler and encodes the zero time as JSON null.
+func (t UnixTime) MarshalJSON() ([]byte, error) {
+	if t.IsZero() {
+		return []byte("null"), nil
+	}
+	return t.Time.MarshalJSON()
+}
+
 // UnmarshalJSON implements json.Unmarshaler for JSON date/time strings.
 func (t *UnixTime) UnmarshalJSON(data []byte) error {
 	if string(data) == "null" || string(data) == `""` {

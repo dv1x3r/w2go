@@ -59,15 +59,8 @@ func GetFormContext[T any](ctx context.Context, db QueryExecer, req w2.GetFormRe
 		return w2.GetFormResponse[T]{}, errors.New("opts.Scan is required")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	builder := sqlbuilder.Select(opts.Select...).From(opts.From)
 	if opts.Build != nil {

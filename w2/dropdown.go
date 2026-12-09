@@ -91,12 +91,5 @@ func NewGetDropdownResponse[T any](records []T) GetDropdownResponse[T] {
 
 // Write sends the dropdown response as application/json.
 func (res GetDropdownResponse[T]) Write(w http.ResponseWriter) error {
-	data, err := json.Marshal(res)
-	if err != nil {
-		return err
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(data)
-	return err
+	return writeJSON(w, res)
 }

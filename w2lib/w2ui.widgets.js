@@ -3,6 +3,7 @@ import * as helpers from './w2ui.helpers.js'
 
 const sqlQueryStorageKey = 'w2ui-sql-explorer-query'
 const vimModeStorageKey = 'w2ui-sql-explorer-vim-mode'
+const rowLimitStorageKey = 'w2ui-sql-explorer-row-limit'
 
 export function openLocalePopup() {
   const form = new w2form({
@@ -31,7 +32,7 @@ export function openLocalePopup() {
         type: 'text',
         html: {
           label: 'Datetime Format',
-          attr: 'style="width:100%;" placeholder="yyyy-MM-dd hh24:mi:ss"',
+          attr: 'style="width:100%;" placeholder="yyyy-mm-dd|hh24:mi:ss"',
           span: 5,
         },
       },
@@ -54,25 +55,17 @@ export function openLocalePopup() {
     actions: {
       Save() {
         try {
-          if (this.record.week) {
-            localStorage.setItem(helpers.localeWeekStartsStorageKey, this.record.week)
-          } else {
-            localStorage.removeItem(helpers.localeWeekStartsStorageKey)
-          }
-          if (this.record.date) {
-            localStorage.setItem(helpers.localeDateFormatStorageKey, this.record.date)
-          } else {
-            localStorage.removeItem(helpers.localeDateFormatStorageKey)
-          }
-          if (this.record.datetime) {
-            localStorage.setItem(helpers.localeDatetimeFormatStorageKey, this.record.datetime)
-          } else {
-            localStorage.removeItem(helpers.localeDatetimeFormatStorageKey)
-          }
-          if (this.record.time) {
-            localStorage.setItem(helpers.localeTimeFormatStorageKey, this.record.time)
-          } else {
-            localStorage.removeItem(helpers.localeTimeFormatStorageKey)
+          for (const [key, value] of [
+            [helpers.localeWeekStartsStorageKey, this.record.week],
+            [helpers.localeDateFormatStorageKey, this.record.date],
+            [helpers.localeDatetimeFormatStorageKey, this.record.datetime],
+            [helpers.localeTimeFormatStorageKey, this.record.time],
+          ]) {
+            if (value) {
+              localStorage.setItem(key, value)
+            } else {
+              localStorage.removeItem(key)
+            }
           }
           helpers.w2initLocale()
         } catch (_err) { }
@@ -107,6 +100,7 @@ export function createSqlExplorerLayout(opts = {}) {
     name: `${uid}-grid`,
     selectType: 'cell',
     recordHeight: 28,
+    disableCVS: true,
     show: {
       footer: true,
       toolbar: false,
@@ -164,6 +158,25 @@ export function createSqlExplorerLayout(opts = {}) {
     }
   }
 
+  // ids are the request "limit" values; -1 means no row limit (the server still caps results at 50 MB)
+  const rowLimits = [
+    { id: '500', text: '500 rows' },
+    { id: '1000', text: '1,000 rows' },
+    { id: '10000', text: '10,000 rows' },
+    { id: '-1', text: 'Unlimited' },
+  ]
+
+  function getRowLimit() {
+    try {
+      const saved = localStorage.getItem(rowLimitStorageKey)
+      if (rowLimits.some(x => x.id == saved)) {
+        return saved
+      }
+    }
+    catch (_err) { }
+    return '10000'
+  }
+
   const hiddenColumnLabels = {
     1: 'HIDDEN',
     2: 'GENERATED VIRTUAL',
@@ -185,7 +198,7 @@ export function createSqlExplorerLayout(opts = {}) {
       .filter(col => col.hidden !== 1)
       .map(col => `\t${quote(col.name)}`)
       .join(',\n')
-    return `SELECT\n${columns}\nFROM ${database}.${table}\nLIMIT 1000;`
+    return `SELECT\n${columns || '\t*'}\nFROM ${database}.${table}\nLIMIT 1000;`
   }
 
   function buildColumnText(col) {
@@ -202,7 +215,7 @@ export function createSqlExplorerLayout(opts = {}) {
     }
     sidebar.nodes = schema.databases.map((db, dbIndex) => ({
       id: `db-${dbIndex}`,
-      text: db.name,
+      text: w2utils.encodeTags(db.name),
       icon: 'fa fa-database',
       expanded: true,
       nodes: Object.entries(db)
@@ -214,13 +227,13 @@ export function createSqlExplorerLayout(opts = {}) {
           expanded: true,
           nodes: objects.map((object, objectIndex) => ({
             id: `db-${dbIndex}-${type}-${objectIndex}`,
-            text: object.name,
+            text: w2utils.encodeTags(object.name),
             icon: 'fa fa-table',
             expanded: false,
             query: buildSelectRowsQuery(db.name, object.name, object.columns),
             nodes: object.columns.map((col, colIndex) => ({
               id: `db-${dbIndex}-${type}-${objectIndex}-col-${colIndex}`,
-              text: buildColumnText(col),
+              text: w2utils.encodeTags(buildColumnText(col)),
               icon: col.pk ? 'fa fa-key' : hiddenColumnIcons[col.hidden] ?? 'fa',
             })),
           })),
@@ -259,6 +272,7 @@ export function createSqlExplorerLayout(opts = {}) {
     toolbar.enable('cancel')
 
     const query = queryOverride ?? (editor.getSelection() || editor.getValue())
+    const limit = toolbar.get('limit').selected
     try {
       localStorage.setItem(sqlQueryStorageKey, query)
     } catch (_err) { }
@@ -271,18 +285,18 @@ export function createSqlExplorerLayout(opts = {}) {
         url: url,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query, limit: Number(limit) }),
         signal: abortController.signal,
       })
       if (result) {
         grid.lock({ spinner: true, msg: 'Processing...' })
+        // fields are column indexes, because column names can repeat or contain dots
         grid.columns = result.columns
-          .filter(col => col.toLowerCase() !== 'recid')
-          .map(col => ({ field: col, text: w2utils.encodeTags(col), render: 'nullable', min: 80, sortable: true, editable: {} }))
-        grid.records = result.records.map((row, i) => {
-          const { recid, ...rest } = row;
-          return { recid: i + 1, ...rest };
-        })
+          .map((col, i) => ({ field: `c${i}`, text: w2utils.encodeTags(col), render: 'nullable', min: 80, sortable: true, editable: {} }))
+        grid.records = result.records.map((row, i) => ({
+          recid: i + 1,
+          ...Object.fromEntries(row.map((value, j) => [`c${j}`, value])),
+        }))
         grid.total = result.total
         grid.sortData = []
         // grid.refresh()
@@ -292,7 +306,10 @@ export function createSqlExplorerLayout(opts = {}) {
         grid.unlock()
       }
       const elapsed = ((performance.now() - startTime) / 1000).toFixed(3)
-      grid.status(`Query Executed ${elapsed} seconds`)
+      const outcome = result ? 'Executed' : abortController.signal.aborted ? 'Cancelled' : 'Failed'
+      const truncatedBy = { rows: 'row limit', size: '50 MB limit' }[result?.truncated]
+      const truncated = truncatedBy ? `, showing the first ${result.total} rows (${truncatedBy})` : ''
+      grid.status(`Query ${outcome} ${elapsed} seconds${truncated}`)
     }
     finally {
       isRunning = false
@@ -313,6 +330,15 @@ export function createSqlExplorerLayout(opts = {}) {
       {
         type: 'main',
         toolbar: {
+          // menu items do not get their own onClick for a picked option, so the toolbar saves it
+          onClick: async function(event) {
+            if (String(event.target).startsWith('limit:')) {
+              await event.complete
+              try {
+                localStorage.setItem(rowLimitStorageKey, this.get('limit').selected)
+              } catch (_err) { }
+            }
+          },
           items: [
             {
               type: 'button',
@@ -356,9 +382,25 @@ export function createSqlExplorerLayout(opts = {}) {
                 setVimMode(event.detail.item.checked)
               },
             },
+            {
+              type: 'menu-radio',
+              id: 'limit',
+              icon: 'fa fa-list-ol',
+              tooltip: 'Maximum rows to return',
+              text(item) {
+                return rowLimits.find(x => x.id == item.selected)?.text
+              },
+              selected: getRowLimit(),
+              items: rowLimits,
+            },
           ],
         },
-        html: `<style>.CodeMirror-hints{ z-index: 9999 !important; }</style><div id="${editorID}" style="height:100%;"></div>`,
+        // the second rule undoes a host page "* { ... }" reset: :not(svg *) gives specificity (0,0,1),
+        // enough to beat "*" yet below the w2ui and CodeMirror class rules, so their styles still apply
+        html: `<style>
+          .CodeMirror-hints{ z-index: 9999 !important; }
+          :where([name="${uid}-layout"], .CodeMirror-hints) :not(svg *) { margin: revert; padding: revert; box-sizing: revert; font-family: revert; }
+        </style><div id="${editorID}" style="height:100%;"></div>`,
       },
     ],
     onRender: async function(event) {

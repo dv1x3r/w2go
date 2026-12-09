@@ -47,84 +47,61 @@ export function w2init() {
     const value = row[extra.field] // nullable
     return value == null ? `<span style="font-style: italic; color: darkgrey;">NULL</span>` : w2utils.encodeTags(String(extra.value))
   }
-  w2utils.formatters['text-tooltip'] = (_, extra) => {
-    const text = w2utils.encodeTags(String(extra.value ?? ''))
+  const tooltipSpan = value => {
+    const text = w2utils.encodeTags(String(value ?? ''))
     const encodedBase64 = btoa(encodeURIComponent(text))
     return `<span onmouseenter="w2tooltip.show(this, {'html': decodeURIComponent(atob(('${encodedBase64}'))), 'name': 'tooltip'})" onmouseleave="w2tooltip.hide('tooltip')">${text}</span>`
   }
-  w2utils.formatters['dropdown-tooltip'] = (_, extra) => {
-    const text = w2utils.encodeTags(String(extra.value?.text ?? ''))
-    const encodedBase64 = btoa(encodeURIComponent(text))
-    return extra.value?.text == null ? null : `<span onmouseenter="w2tooltip.show(this, {'html': decodeURIComponent(atob(('${encodedBase64}'))), 'name': 'tooltip'})" onmouseleave="w2tooltip.hide('tooltip')">${text}</span>`
-  }
+  w2utils.formatters['text-tooltip'] = (_, extra) => tooltipSpan(extra.value)
+  w2utils.formatters['dropdown-tooltip'] = (_, extra) => extra.value?.text == null ? null : tooltipSpan(extra.value.text)
   w2utils.formatters['dropdown-multi'] = (_, extra) => {
     let result = ''
-    for (const el of extra.value) {
+    for (const el of extra.value ?? []) {
       const text = w2utils.encodeTags(String(el.text ?? ''))
       result += `<span style="color: var(--w2-text); background-color: var(--w2-surface-muted, #eff3f5); border: 1px solid var(--w2-border, #b4d0de); border-radius: 15px; margin: 0 3px 0 3px; padding: 2px 12px; font-size: 11px;">${text}</span>`
     }
     return result
   }
-  w2utils.formatters['icon'] = (_, extra) => {
-    const src = w2utils.encodeTags(extra.value)
-    return extra.value == '' ? null : `<img src="${src}" style="display:block; max-width: 24px; max-height: 24px; margin: auto;"/>`
-  }
-  w2utils.formatters['icon-sm'] = (_, extra) => {
-    const src = w2utils.encodeTags(extra.value)
-    return extra.value == '' ? null : `<img src="${src}" style="display:block; max-width: 16px; max-height: 16px; margin: auto;"/>`
-  }
-  w2utils.formatters['icon-lg'] = (_, extra) => {
-    const src = w2utils.encodeTags(extra.value)
-    return extra.value == '' ? null : `<img src="${src}" style="display:block; max-width: 72px; max-height: 72px; margin: auto;"/>`
-  }
-  w2utils.formatters['datetime-local'] = (_, extra) => {
-    const d = new Date(extra.value)
+  // empty and null values render nothing instead of a broken <img src="null">
+  const iconFormatter = size => (_, extra) => extra.value
+    ? `<img src="${w2utils.encodeTags(extra.value)}" style="display:block; max-width: ${size}px; max-height: ${size}px; margin: auto;"/>`
+    : null
+  w2utils.formatters['icon'] = iconFormatter(24)
+  w2utils.formatters['icon-sm'] = iconFormatter(16)
+  w2utils.formatters['icon-lg'] = iconFormatter(72)
+  // yyyy-mm-dd hh:mi:ss in the browser's time zone (ISO 8601 with a space instead of T)
+  const isoFormatter = ms => (_, extra) => {
+    const d = new Date(extra.value ?? NaN) // new Date(null) would be 1970
     if (Number.isNaN(d.getTime())) {
-      return extra.value
-    }
-    return `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`
-  }
-  w2utils.formatters['datetime-local-ms'] = (_, extra) => {
-    const d = new Date(extra.value)
-    if (Number.isNaN(d.getTime())) {
-      return extra.value
+      return w2utils.encodeTags(String(extra.value ?? ''))
     }
     const pad = (n, l = 2) => String(n).padStart(l, '0')
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
-      `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.` +
-      `${pad(d.getMilliseconds(), 3)}`
+      `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+      (ms ? `.${pad(d.getMilliseconds(), 3)}` : '')
   }
+  w2utils.formatters['datetime-iso'] = isoFormatter(false)
+  w2utils.formatters['datetime-iso-ms'] = isoFormatter(true)
   setDarkTheme(getStorageItem(darkThemeStorageKey) == 'dark')
 }
 
-export function w2initLocale(opts = {}) {
+// the last options passed to w2initLocale, reused when the locale popup reapplies settings
+let localeOpts = {}
+
+export function w2initLocale(opts = localeOpts) {
+  localeOpts = opts
   const { defaultWeekStarts, defaultDateFormat, defaultDatetimeFormat, defaultTimeFormat } = opts
   w2utils.locale({
     weekStarts: getStorageItem(localeWeekStartsStorageKey) ?? defaultWeekStarts ?? 'S',
     dateFormat: getStorageItem(localeDateFormatStorageKey) ?? defaultDateFormat ?? 'yyyy-MM-dd',
-    datetimeFormat: getStorageItem(localeDatetimeFormatStorageKey) ?? defaultDatetimeFormat ?? 'yyyy-MM-dd hh24:mi:ss',
+    datetimeFormat: getStorageItem(localeDatetimeFormatStorageKey) ?? defaultDatetimeFormat ?? 'yyyy-mm-dd|hh24:mi:ss',
     timeFormat: getStorageItem(localeTimeFormatStorageKey) ?? defaultTimeFormat ?? 'hh24:mi:ss',
   })
 }
 
 export async function w2fetch(opts = {}) {
-  const { owner, reload, lock, url, method, headers, body, signal } = opts
-  if (owner && lock) {
-    owner.lock({ spinner: true, msg: lock })
-  }
-  try {
-    const res = await fetch(url, {
-      method: method,
-      headers: headers,
-      body: body,
-      signal: signal,
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => {
-        return { message: res.statusText }
-      })
-      throw new Error(err.message)
-    }
+  const { owner, reload } = opts
+  return request(opts, async res => {
     const result = await res.json()
     if (owner) {
       if (result.message) {
@@ -135,46 +112,38 @@ export async function w2fetch(opts = {}) {
       }
     }
     return result
-  }
-  catch (err) {
-    if (owner) {
-      owner.message(err.toString())
-    } else {
-      throw err
-    }
-  }
-  finally {
-    if (owner && lock) {
-      owner.unlock()
-    }
-  }
+  })
 }
 
 export async function w2download(opts = {}) {
-  const { owner, lock, url, name, method, headers, body, signal } = opts
+  return request(opts, async res => {
+    const blob = await res.blob()
+    const objectUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = objectUrl
+    // without a name, use the file name the server sends
+    a.download = opts.name ?? res.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/)?.[1] ?? ''
+    a.click()
+    URL.revokeObjectURL(objectUrl)
+  })
+}
+
+// request locks owner while fetching, passes a successful response to read,
+// and shows errors on owner (or throws them when there is no owner)
+async function request(opts, read) {
+  const { owner, lock, url, method, headers, body, signal } = opts
   if (owner && lock) {
     owner.lock({ spinner: true, msg: lock })
   }
   try {
-    const res = await fetch(url, {
-      method: method,
-      headers: headers,
-      body: body,
-      signal: signal,
-    })
+    const res = await fetch(url, { method, headers, body, signal })
     if (!res.ok) {
       const err = await res.json().catch(() => {
         return { message: res.statusText }
       })
       throw new Error(err.message)
     }
-    const blob = await res.blob()
-    const objectUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objectUrl
-    a.download = name
-    a.click()
-    URL.revokeObjectURL(objectUrl)
+    return await read(res)
   }
   catch (err) {
     if (owner) {
@@ -231,8 +200,9 @@ export function registerSidebarSearch(sidebar) {
     const search = normalize(value)
     sidebar.expandAll()
     sidebar.search(value, (_, node) => {
-      const text = normalize(node.text)
-      const parentText = normalize(node.parent.text)
+      // node text is HTML-escaped, so decode it before comparing with the typed value
+      const text = normalize(w2utils.decodeTags(node.text))
+      const parentText = normalize(w2utils.decodeTags(node.parent.text))
       return text.includes(search) || parentText?.includes(search)
     })
   }
@@ -291,14 +261,18 @@ export async function colorizeGridRows(event, fn) {
   event.detail.data?.records?.forEach(x => {
     const color = fn(x)
     if (color != null) {
-      const row = event.owner.get(x.id)
+      // recid holds the row id whatever the grid's id field is called
+      const row = event.owner.get(x.recid)
       row.w2ui ??= {}
       row.w2ui.style = `color: ${color} !important;`
-      event.owner.refreshRow(x.id)
+      event.owner.refreshRow(x.recid)
     }
   })
 }
 
+// Fills form with a copy of the selected grid row, so unsaved edits stay out of the grid.
+// Reload the grid after a successful save, e.g. in the form's onSave: grid.reload()
+// (the form record holds dates as display text, so it should not be copied back into the grid)
 export async function setFormRecordFromGridSelection(event, form) {
   await event.complete
   const selection = event.owner.getSelection()
@@ -307,11 +281,53 @@ export async function setFormRecordFromGridSelection(event, form) {
     form.recid = null
     form.clear()
   } else {
-    const record = event.owner.get(id)
+    // a copy, so unsaved form edits do not show up in the grid
     form.recid = id
-    form.record = record
+    form.record = w2utils.clone(event.owner.get(id))
+    formatDates(form.fields, form.record)
     form.refresh()
   }
+}
+
+// Form date and datetime fields hold text in the user's format and time zone, while w2.UnixTime
+// sends and reads RFC 3339 in UTC. formatFormDates converts loaded records (use it in onLoad),
+// parseFormDates converts them back before saving (use it in onSubmit).
+// date fields expect pure dates (UTC midnight) and show the UTC day; show timestamps in datetime fields.
+export function formatFormDates(event) {
+  formatDates(event.owner.fields, event.detail.data?.record)
+}
+
+export function parseFormDates(event) {
+  const record = event.detail.postData?.record
+  const pad = n => String(n).padStart(2, '0')
+  for (const f of event.owner.fields) {
+    const value = record?.[f.field]
+    const d = value && (f.type == 'date' ? w2utils.isDate(value, dateFormatOf(f), true)
+      : f.type == 'datetime' ? w2utils.isDateTime(value, dateFormatOf(f), true) : null)
+    if (d instanceof Date) {
+      record[f.field] = f.type == 'date' ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : d.toISOString()
+    }
+  }
+}
+
+function formatDates(fields, record) {
+  for (const f of fields) {
+    const value = record?.[f.field]
+    // only RFC 3339 values from the server are converted, text already in the user's format is left alone
+    if (typeof value != 'string' || !/^\d{4}-\d\d-\d\dT/.test(value)) {
+      continue
+    }
+    const d = new Date(value)
+    if (f.type == 'date') {
+      record[f.field] = w2utils.formatDate(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()), dateFormatOf(f))
+    } else if (f.type == 'datetime') {
+      record[f.field] = w2utils.formatDateTime(d, dateFormatOf(f))
+    }
+  }
+}
+
+function dateFormatOf(field) {
+  return field.options?.format || (field.type == 'date' ? w2utils.settings.dateFormat : w2utils.settings.datetimeFormat)
 }
 
 export function bindChildGrid(grid, key, child = null) {
@@ -415,16 +431,16 @@ export class TabManager {
 
   OnClick(event) {
     const selector = this.#panelSelector()
-    const tabID = event.detail.tab.id
-    const tabEl = query(`#${tabID}`)
+    const boxSelector = this.#boxSelector(event.detail.tab.id)
+    const tabEl = query(boxSelector)
 
     query(`${selector} > div`).hide()
 
     if (tabEl.length) {
       tabEl.show()
     } else {
-      query(selector).append(`<div id="${tabID}" style="height: 100%;"></div>`)
-      event.detail.tab.component.render(`#${tabID}`)
+      query(selector).append(`<div id="${w2utils.encodeTags(this.#boxID(event.detail.tab.id))}" style="height: 100%;"></div>`)
+      event.detail.tab.component.render(boxSelector)
     }
   }
 
@@ -445,7 +461,7 @@ export class TabManager {
     const nextTab = event.owner.tabs.at(closedIndex + 1)
     const prevTab = event.owner.tabs.at(closedIndex - 1)
 
-    query(`#${closedTabID}`).remove()
+    query(this.#boxSelector(closedTabID)).remove()
     event.detail.tab.component?.destroy?.()
 
     if (closedTabID != event.owner.active) {
@@ -457,6 +473,15 @@ export class TabManager {
     }
   }
 
+  // tab ids are prefixed and escaped, so ids like "42" or "item.5" form valid selectors and never clash with page ids
+  #boxID(tabID) {
+    return `${this.tabs.name}_box_${tabID}`
+  }
+
+  #boxSelector(tabID) {
+    return '#' + w2utils.escapeId(this.#boxID(tabID))
+  }
+
   #panelSelector() {
     const name = this.tabs.name.replace(/_tabs$/, '')
     const cut = name.lastIndexOf('_')
@@ -464,8 +489,9 @@ export class TabManager {
   }
 
   #text(name) {
-    const safe = w2utils.encodeTags(name ?? '')
-    return safe.length > 32 ? safe.slice(0, 32) + '...' : safe
+    // cut before escaping, so an entity like &amp; is never cut in half
+    const text = String(name ?? '')
+    return w2utils.encodeTags(text.length > 32 ? text.slice(0, 32) + '...' : text)
   }
 }
 

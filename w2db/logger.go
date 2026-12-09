@@ -26,6 +26,14 @@ func SetSlowThreshold(threshold time.Duration) {
 	slowThreshold = threshold
 }
 
+// loggerOr returns logger, or the package default when logger is nil.
+func loggerOr(logger *slog.Logger) *slog.Logger {
+	if logger == nil {
+		return defaultLogger
+	}
+	return logger
+}
+
 func traceSQL(ctx context.Context, logger *slog.Logger, begin time.Time, query string, args []any, err error) {
 	if logger == nil {
 		return

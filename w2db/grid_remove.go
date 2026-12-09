@@ -45,15 +45,8 @@ func RemoveGridContext(ctx context.Context, db QueryExecer, req w2.RemoveGridReq
 		return 0, errors.New("req.ID must not be empty")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	builder := sqlbuilder.DeleteFrom(opts.From)
 	builder.Where(builder.In(opts.IDField, sqlbuilder.List(req.ID)))

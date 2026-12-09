@@ -115,10 +115,10 @@ func main() {
 	v1.HandleFunc("GET /status/grid/records", getStatusGridRecords)
 	v1.HandleFunc("POST /status/grid/reorder", postStatusGridReorder)
 
-	v1.HandleFunc("GET /sql", w2explorer.SQLiteSchemaHTTPHandler(db))
-	v1.HandleFunc("POST /sql", w2explorer.SQLExecHTTPHandler(db))
+	v1.HandleFunc("GET /sql", w2explorer.SQLiteSchemaHandler(db))
+	v1.HandleFunc("POST /sql", w2explorer.ExecHandler(db))
 
-	router.Handle("/api/v1/", protect(cors(http.StripPrefix("/api/v1", v1))))
+	router.Handle("/api/v1/", protect(http.StripPrefix("/api/v1", v1)))
 
 	log.Println("listening on: " + address)
 	if err := http.ListenAndServe(address, router); err != nil {
@@ -158,7 +158,7 @@ func getTodoGridRecords(w http.ResponseWriter, r *http.Request) {
 			"quantity":    "t.quantity",
 			"status":      "s.name",
 		},
-		Build: func(sb *sqlbuilder.SelectBuilder) {
+		Build: func(sb *sqlbuilder.SelectBuilder, opts w2db.GetGridBuildOptions) {
 			sb.JoinWithOption(sqlbuilder.LeftJoin, "status as s", "s.id = t.status_id")
 		},
 		Scan: func(rows *sql.Rows, record *Todo) error {
@@ -365,8 +365,10 @@ func getStatusGridRecords(w http.ResponseWriter, r *http.Request) {
 	res, err := w2db.GetGrid(db, req, w2db.GetGridOptions[Status]{
 		From:   "status",
 		Select: []string{"id", "name"},
-		Build: func(sb *sqlbuilder.SelectBuilder) {
-			sb.OrderByAsc("position").OrderByDesc("id")
+		Build: func(sb *sqlbuilder.SelectBuilder, opts w2db.GetGridBuildOptions) {
+			if !opts.Counting {
+				sb.OrderByAsc("position").OrderByDesc("id")
+			}
 		},
 		Scan: func(rows *sql.Rows, record *Status) error {
 			return rows.Scan(&record.ID, &record.Name)
@@ -411,19 +413,6 @@ func protect(next http.Handler) http.Handler {
 		if *readonly && r.Method != "GET" {
 			res := w2.NewErrorResponse("running in readonly mode")
 			res.Write(w, http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
 			return
 		}
 		next.ServeHTTP(w, r)

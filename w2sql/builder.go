@@ -2,6 +2,7 @@ package w2sql
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/dv1x3r/w2go/w2"
 	"github.com/huandu/go-sqlbuilder"
@@ -59,57 +60,36 @@ func Where(sb *sqlbuilder.SelectBuilder, r w2.GetGridRequest, mapping map[string
 				c = append(c, sb.IsNotNull(field))
 			case "begins":
 				if s.Value != "" {
-					if sb.Flavor() == sqlbuilder.SQLite {
-						expr := sqlbuilder.Buildf("INSTR(LOWER(%v), LOWER(%v)) = 1", sqlbuilder.Raw(field), s.Value)
-						c = append(c, sb.Var(expr))
-					} else {
-						c = append(c, sb.Like(field, fmt.Sprintf("%v%%", s.Value)))
-					}
+					c = append(c, like(sb, field, "", s.Value, "%"))
 				}
 			case "contains":
 				if s.Value != "" {
-					if sb.Flavor() == sqlbuilder.SQLite {
-						expr := sqlbuilder.Buildf("INSTR(LOWER(%v), LOWER(%v)) > 0", sqlbuilder.Raw(field), s.Value)
-						c = append(c, sb.Var(expr))
-					} else {
-						c = append(c, sb.Like(field, fmt.Sprintf("%%%v%%", s.Value)))
-					}
+					c = append(c, like(sb, field, "%", s.Value, "%"))
 				}
 			case "ends":
 				if s.Value != "" {
-					if sb.Flavor() == sqlbuilder.SQLite {
-						expr := sqlbuilder.Buildf(
-							"INSTR(LOWER(%v), LOWER(%v)) = LENGTH(%v) - LENGTH(%v) + 1",
-							sqlbuilder.Raw(field), s.Value,
-							sqlbuilder.Raw(field), s.Value,
-						)
-						c = append(c, sb.Var(expr))
-					} else {
-						c = append(c, sb.Like(field, fmt.Sprintf("%%%v", s.Value)))
-					}
+					c = append(c, like(sb, field, "%", s.Value, ""))
 				}
 			case "between":
 				if values, ok := s.Value.([]any); ok && len(values) == 2 {
 					c = append(c, sb.Between(field, values[0], values[1]))
 				}
-			case "in":
-				if values, ok := s.Value.([]any); ok {
-					ids := make([]any, 0, len(values))
-					for i := range values {
-						if value, ok := values[i].(map[string]any); ok {
-							ids = append(ids, value["id"])
-						}
-					}
-					c = append(c, sb.In(field, ids...))
+			case "in", "not in":
+				values, ok := s.Value.([]any)
+				if !ok {
+					values = []any{s.Value} // a single-choice list sends one value
 				}
-			case "not in":
-				if values, ok := s.Value.([]any); ok {
-					ids := make([]any, 0, len(values))
-					for i := range values {
-						if value, ok := values[i].(map[string]any); ok {
-							ids = append(ids, value["id"])
-						}
+				ids := make([]any, len(values))
+				for i, value := range values {
+					// enum fields send {id, text} objects, search-all and typed lists send plain values
+					if item, ok := value.(map[string]any); ok {
+						value = item["id"]
 					}
+					ids[i] = value
+				}
+				if s.Operator == "in" {
+					c = append(c, sb.In(field, ids...))
+				} else {
 					c = append(c, sb.NotIn(field, ids...))
 				}
 			}
@@ -123,6 +103,16 @@ func Where(sb *sqlbuilder.SelectBuilder, r w2.GetGridRequest, mapping map[string
 			sb.Where(sb.Or(c...))
 		}
 	}
+}
+
+// likeEscaper escapes LIKE wildcards with "!", which has no special meaning inside SQL string literals of any dialect.
+var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+// like matches field against prefix + value + suffix, ignoring case, where value is matched literally.
+// LOWER on both sides gives the same result on every database: PostgreSQL LIKE is case-sensitive.
+func like(sb *sqlbuilder.SelectBuilder, field, prefix string, value any, suffix string) string {
+	pattern := prefix + likeEscaper.Replace(fmt.Sprint(value)) + suffix
+	return sb.Var(sqlbuilder.Buildf("LOWER(%v) LIKE LOWER(%v) ESCAPE '!'", sqlbuilder.Raw(field), pattern))
 }
 
 // OrderBy applies w2grid sort rules to sb using mapping as a field whitelist.

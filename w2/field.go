@@ -2,7 +2,6 @@ package w2
 
 import (
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 )
@@ -87,11 +86,6 @@ func (f Field[T]) MarshalJSON() ([]byte, error) {
 func (f *Field[T]) Scan(value any) error {
 	f.Provided = true
 	return f.Null.Scan(value)
-}
-
-// Value implements driver.Valuer for database writes.
-func (f Field[T]) Value() (driver.Value, error) {
-	return f.Null.Value()
 }
 
 // String implements fmt.Stringer for debugging and logs.

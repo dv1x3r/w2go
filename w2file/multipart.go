@@ -15,8 +15,11 @@ type ParseMultipartFilesOptions struct {
 	// It defaults to 32 MiB.
 	Memory int64
 
-	// MaxUploadSize is the maximum allowed size for each uploaded file.
-	// It defaults to 32 MiB.
+	// MaxUploadSize is the maximum size of the whole request body, all files
+	// and multipart headers together. It defaults to 32 MiB.
+	//
+	// The limit is enforced while reading, so a larger upload is rejected
+	// before it is written to memory or disk.
 	MaxUploadSize int64
 }
 
@@ -26,7 +29,7 @@ func ParseMultipartFiles(r *http.Request) ([]*multipart.FileHeader, error) {
 }
 
 // ParseMultipartFilesWithOptions parses files from the "files[]" multipart
-// field and checks each file against options.MaxUploadSize.
+// field and rejects request bodies larger than options.MaxUploadSize.
 func ParseMultipartFilesWithOptions(r *http.Request, options ParseMultipartFilesOptions) ([]*multipart.FileHeader, error) {
 	memory := options.Memory
 	if memory == 0 {
@@ -37,16 +40,14 @@ func ParseMultipartFilesWithOptions(r *http.Request, options ParseMultipartFiles
 		maxUploadSize = defaultMaxUploadSize
 	}
 
+	r.Body = http.MaxBytesReader(nil, r.Body, maxUploadSize)
 	if err := r.ParseMultipartForm(memory); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, errors.New(http.StatusText(http.StatusRequestEntityTooLarge))
+		}
 		return nil, err
 	}
 
-	headers := r.MultipartForm.File["files[]"]
-	for _, header := range headers {
-		if header.Size > maxUploadSize {
-			return nil, errors.New(http.StatusText(http.StatusRequestEntityTooLarge))
-		}
-	}
-
-	return headers, nil
+	return r.MultipartForm.File["files[]"], nil
 }

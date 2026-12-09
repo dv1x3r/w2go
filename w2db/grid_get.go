@@ -13,16 +13,24 @@ import (
 	"github.com/huandu/go-sqlbuilder"
 )
 
+// GetGridBuildOptions is passed to GetGridOptions.Build.
+type GetGridBuildOptions struct {
+	// Request is the grid request being answered, for filters that depend on it.
+	Request w2.GetGridRequest
+
+	// Counting is true while Build shapes the total row count query, and false for the page of rows.
+	Counting bool
+}
+
 // GetGridOptions configures GetGrid and GetGridContext.
 type GetGridOptions[T any] struct {
 	// From is the table, view, or join expression used in the FROM clause.
 	From string
 
 	// Select lists the SQL expressions returned for each grid row.
+	// Column names must be unique (alias duplicates with AS, e.g. "s.name AS status_name"),
+	// because the total is counted from a subquery and MySQL rejects duplicate names there.
 	Select []string
-
-	// CountExpr is the aggregate used for the total row count. It defaults to "count(*)".
-	CountExpr string
 
 	// Where maps w2grid search field names to trusted SQL expressions.
 	Where map[string]string
@@ -31,7 +39,9 @@ type GetGridOptions[T any] struct {
 	OrderBy map[string]string
 
 	// Build customizes the SELECT query, for example by adding joins or fixed filters.
-	Build func(sb *sqlbuilder.SelectBuilder)
+	// It runs twice: for the total row count (Counting true) and for the page of rows.
+	// Add ORDER BY only when Counting is false, so the count does not sort every row.
+	Build func(sb *sqlbuilder.SelectBuilder, opts GetGridBuildOptions)
 
 	// Scan copies the current data row into record.
 	Scan func(rows *sql.Rows, record *T) error
@@ -66,47 +76,35 @@ func GetGridContext[T any](ctx context.Context, db QueryExecer, req w2.GetGridRe
 		return w2.GetGridResponse[T]{}, errors.New("opts.Scan is required")
 	}
 
-	countExpr := opts.CountExpr
-	if countExpr == "" {
-		countExpr = "count(*)"
-	}
-
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	var total int
 	var records []T
 
-	countBuilder := sqlbuilder.Select(countExpr).From(opts.From)
-	countBuilder.SetFlavor(flavor)
+	// count the rows of the filtered query, so GROUP BY or DISTINCT added by Build keep the total right
+	countSub := sqlbuilder.Select(opts.Select...).From(opts.From)
+	countSub.SetFlavor(flavor)
 	if opts.Build != nil {
-		opts.Build(countBuilder)
+		opts.Build(countSub, GetGridBuildOptions{Request: req, Counting: true})
 	}
 
-	w2sql.Where(countBuilder, req, opts.Where)
-	query, args := countBuilder.Build()
+	w2sql.Where(countSub, req, opts.Where)
+	countBuilder := sqlbuilder.Select("count(*)")
+	countBuilder.From(countBuilder.BuilderAs(countSub, "t"))
+	query, args := countBuilder.BuildWithFlavor(flavor)
 
 	begin := time.Now()
-	row := db.QueryRowContext(ctx, query, args...)
-	err := row.Scan(&total)
+	err := db.QueryRowContext(ctx, query, args...).Scan(&total)
 	traceSQL(ctx, logger, begin, query, args, err)
-	if errors.Is(err, sql.ErrNoRows) {
-		return w2.NewGetGridResponse(records, 0), nil
-	} else if err != nil {
+	if err != nil {
 		return w2.GetGridResponse[T]{}, err
 	}
 
 	dataBuilder := sqlbuilder.Select(opts.Select...).From(opts.From)
 	dataBuilder.SetFlavor(flavor)
 	if opts.Build != nil {
-		opts.Build(dataBuilder)
+		opts.Build(dataBuilder, GetGridBuildOptions{Request: req})
 	}
 
 	w2sql.Where(dataBuilder, req, opts.Where)

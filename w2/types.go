@@ -49,6 +49,18 @@ func (res BaseResponse) Write(w http.ResponseWriter, statusCode int) error {
 	return err
 }
 
+// writeJSON sends v as application/json, leaving the status code to the caller or the implicit 200.
+func writeJSON(w http.ResponseWriter, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_, err = w.Write(data)
+	return err
+}
+
 // GetGridRequest is the request payload w2grid sends when it loads records.
 type GetGridRequest struct {
 	// Limit is the requested page size. A zero value means no limit was sent.
@@ -133,14 +145,7 @@ func NewGetGridResponseWithSummary[T any](records []T, summary []T, total int) G
 
 // Write sends the grid response as application/json.
 func (res GetGridResponse[T]) Write(w http.ResponseWriter) error {
-	data, err := json.Marshal(res)
-	if err != nil {
-		return err
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(data)
-	return err
+	return writeJSON(w, res)
 }
 
 // SaveGridRequest is the request body w2grid sends when saving inline edits.
@@ -204,14 +209,7 @@ func NewGetFormResponse[T any](record T) GetFormResponse[T] {
 
 // Write sends the form response as application/json.
 func (res GetFormResponse[T]) Write(w http.ResponseWriter) error {
-	data, err := json.Marshal(res)
-	if err != nil {
-		return err
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(data)
-	return err
+	return writeJSON(w, res)
 }
 
 // SaveFormRequest is the request body w2form sends when saving a record.
@@ -254,12 +252,5 @@ func NewSaveFormResponse(recID int) SaveFormResponse {
 
 // Write sends the form-save response as application/json.
 func (res SaveFormResponse) Write(w http.ResponseWriter) error {
-	data, err := json.Marshal(res)
-	if err != nil {
-		return err
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_, err = w.Write(data)
-	return err
+	return writeJSON(w, res)
 }

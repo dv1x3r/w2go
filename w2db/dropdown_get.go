@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dv1x3r/w2go/w2"
+	"github.com/dv1x3r/w2go/w2sql"
 	"github.com/huandu/go-sqlbuilder"
 )
 
@@ -61,29 +62,18 @@ func GetDropdownContext(ctx context.Context, db QueryExecer, req w2.GetDropdownR
 		return w2.GetDropdownResponse[w2.Dropdown]{}, errors.New("opts.OrderByField is required")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	builder := sqlbuilder.Select(opts.IDField, opts.TextField).From(opts.From)
+	builder.SetFlavor(flavor)
 	if opts.Build != nil {
 		opts.Build(builder)
 	}
 
-	if req.Search != "" {
-		if flavor == sqlbuilder.SQLite {
-			expr := sqlbuilder.Buildf("INSTR(LOWER(%v), LOWER(%v)) > 0", sqlbuilder.Raw(opts.TextField), req.Search)
-			builder.Where(builder.Var(expr))
-		} else {
-			builder.Where(builder.Like(opts.TextField, "%"+req.Search+"%"))
-		}
-	}
+	// same "contains" rule as grid search
+	search := w2.GridSearch{Field: "text", Operator: "contains", Value: req.Search}
+	w2sql.Where(builder, w2.GetGridRequest{SearchLogic: "AND", Search: []w2.GridSearch{search}}, map[string]string{"text": opts.TextField})
 
 	builder.OrderBy(opts.OrderByField)
 	builder.Limit(req.Max)

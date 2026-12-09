@@ -2,7 +2,6 @@ package w2db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/dv1x3r/w2go/w2"
-	"github.com/dv1x3r/w2go/w2sort"
 	"github.com/huandu/go-sqlbuilder"
 )
 
@@ -45,30 +43,12 @@ func ReorderGrid(db QueryExecer, req w2.ReorderGridRequest, opts ReorderGridOpti
 //
 // The current order is read by ordering SetField ascending and IDField
 // descending. Set GroupField when each group has an independent ordering. When
-// db is a *sql.DB, ReorderGridContext opens a transaction around the two update
+// db is a *sql.DB or *sql.Conn, ReorderGridContext opens a transaction around the two update
 // statements. When db is already a *sql.Tx, it uses that transaction directly.
 func ReorderGridContext(ctx context.Context, db QueryExecer, req w2.ReorderGridRequest, opts ReorderGridOptions) (int, error) {
-	// reorder requires a transaction for the two-step update,
-	// but SQLite does not support nested transactions,
-	// so begin one if db is not already a *sql.Tx transaction
-	if sqlDB, ok := db.(*sql.DB); ok {
-		// fmt.Println("begin tx")
-		tx, err := sqlDB.BeginTx(ctx, nil)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-
-		affected, err := reorderGridContext(ctx, tx, req, opts)
-		if err != nil {
-			return 0, err
-		}
-
-		return affected, tx.Commit()
-	} else {
-		// db is already a *sql.Tx transaction
-		return reorderGridContext(ctx, db, req, opts)
-	}
+	return withTx(ctx, db, func(tx QueryExecer) (int, error) {
+		return reorderGridContext(ctx, tx, req, opts)
+	})
 }
 
 func reorderGridContext(ctx context.Context, db QueryExecer, req w2.ReorderGridRequest, opts ReorderGridOptions) (int, error) {
@@ -84,22 +64,17 @@ func reorderGridContext(ctx context.Context, db QueryExecer, req w2.ReorderGridR
 		return 0, errors.New("opts.SetField is required")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	selectBuilder := sqlbuilder.Select(opts.IDField).From(opts.Update)
 
 	if opts.GroupField != "" {
 		sub := sqlbuilder.Select(opts.GroupField).From(opts.Update)
 		sub.Where(sub.EQ(opts.IDField, req.RecID))
-		selectBuilder.Where(selectBuilder.In(opts.GroupField, sub))
+		// NULL never equals NULL in SQL, so rows without a group need their own check
+		group := sqlbuilder.Raw(opts.GroupField)
+		selectBuilder.Where(selectBuilder.Var(sqlbuilder.Buildf("(%v IN (%v) OR (%v IS NULL AND (%v) IS NULL))", group, sub, group, sub)))
 	}
 
 	selectBuilder.OrderByAsc(opts.SetField).OrderByDesc(opts.IDField)
@@ -129,7 +104,7 @@ func reorderGridContext(ctx context.Context, db QueryExecer, req w2.ReorderGridR
 	}
 	traceSQL(ctx, logger, begin, query, args, nil)
 
-	if err := w2sort.ReorderArray(ids, req); err != nil {
+	if err := req.Apply(ids); err != nil {
 		return 0, fmt.Errorf("reorder: %w", err)
 	}
 

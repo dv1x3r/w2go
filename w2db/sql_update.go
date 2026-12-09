@@ -52,15 +52,8 @@ func UpdateContext(ctx context.Context, db QueryExecer, opts UpdateOptions) (int
 		return 0, errors.New("opts.Where is required")
 	}
 
-	flavor := opts.Flavor
-	if flavor == 0 {
-		flavor = defaultFlavor
-	}
-
-	logger := opts.Logger
-	if logger == nil {
-		logger = defaultLogger
-	}
+	flavor := flavorOr(opts.Flavor)
+	logger := loggerOr(opts.Logger)
 
 	builder := sqlbuilder.Update(opts.Update)
 	assigned := 0
