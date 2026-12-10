@@ -4,6 +4,10 @@ import * as helpers from './w2ui.helpers.js'
 const sqlQueryStorageKey = 'w2ui-sql-explorer-query'
 const vimModeStorageKey = 'w2ui-sql-explorer-vim-mode'
 const rowLimitStorageKey = 'w2ui-sql-explorer-row-limit'
+const historyLimit = 10
+// Bitwarden, 1Password and LastPass skip inputs with these attributes, autocomplete="off" does not stop them
+const ignoredByPasswordManagers = ['data-bwignore', 'data-1p-ignore', 'data-lpignore']
+const historyMaxChars = 50000
 
 export function openLocalePopup() {
   const form = new w2form({
@@ -118,13 +122,13 @@ export function createSqlExplorerLayout(opts = {}) {
     onContextMenu: function(event) {
       const isTableNode = event.object?.query != null
       this.menu = isTableNode ? [{
-        id: 'select-1000-rows',
-        text: 'Select Top 1000 Rows',
+        id: 'select-100-rows',
+        text: 'Select Top 100 Rows',
         icon: 'fa fa-arrow-pointer',
       }] : []
     },
     onMenuClick: async function(event) {
-      if (event.detail.item?.id == 'select-1000-rows') {
+      if (event.detail.item?.id == 'select-100-rows') {
         const node = this.get(event.target)
         const query = node.query
         editor.setValue(query)
@@ -137,8 +141,49 @@ export function createSqlExplorerLayout(opts = {}) {
       const search = helpers.registerSidebarSearch(sidebar)
       const el = document.getElementById(searchID)
       el.addEventListener('keyup', e => search(e.target.value))
+      // password managers put their autofill menu on the search box, and on the hidden input that
+      // w2sidebar focuses on every click to catch arrow keys, in the corner of the sidebar
+      for (const input of [el, document.getElementById(`sidebar_${sidebar.name}_focus`)]) {
+        for (const name of ignoredByPasswordManagers) {
+          input?.setAttribute(name, 'true')
+        }
+      }
     }
   })
+
+  // the last executed queries, newest first; older versions saved one query as a plain string
+  function getHistory() {
+    let saved = null
+    try {
+      saved = localStorage.getItem(sqlQueryStorageKey)
+      const history = JSON.parse(saved)
+      if (Array.isArray(history)) {
+        return history
+      }
+    } catch (_err) { }
+    return saved ? [saved] : []
+  }
+
+  function addToHistory(query) {
+    // a huge pasted query would fill localStorage, so it is not kept
+    if (!query.trim() || query.length > historyMaxChars) {
+      return
+    }
+    const history = [query, ...getHistory().filter(x => x.trim() != query.trim())].slice(0, historyLimit)
+    try {
+      localStorage.setItem(sqlQueryStorageKey, JSON.stringify(history))
+    } catch (_err) { }
+    editorLayout.get('main').toolbar.set('history', historyMenu(history))
+  }
+
+  function historyMenu(history) {
+    const items = history.map((query, i) => {
+      // the query on one line, cut before escaping, so an entity like &amp; is never cut in half
+      const text = query.trim().replace(/\s+/g, ' ')
+      return { id: String(i), text: w2utils.encodeTags(text.length > 60 ? text.slice(0, 60) + '...' : text), query }
+    })
+    return { items, disabled: items.length == 0 }
+  }
 
   function isVimModeEnabled() {
     try {
@@ -198,7 +243,7 @@ export function createSqlExplorerLayout(opts = {}) {
       .filter(col => col.hidden !== 1)
       .map(col => `\t${quote(col.name)}`)
       .join(',\n')
-    return `SELECT\n${columns || '\t*'}\nFROM ${database}.${table}\nLIMIT 1000;`
+    return `SELECT\n${columns || '\t*'}\nFROM ${database}.${table}\nLIMIT 100;`
   }
 
   function buildColumnText(col) {
@@ -273,9 +318,7 @@ export function createSqlExplorerLayout(opts = {}) {
 
     const query = queryOverride ?? (editor.getSelection() || editor.getValue())
     const limit = toolbar.get('limit').selected
-    try {
-      localStorage.setItem(sqlQueryStorageKey, query)
-    } catch (_err) { }
+    addToHistory(query)
 
     try {
       const startTime = performance.now()
@@ -332,6 +375,10 @@ export function createSqlExplorerLayout(opts = {}) {
         toolbar: {
           // menu items do not get their own onClick for a picked option, so the toolbar saves it
           onClick: async function(event) {
+            // the query is kept in the item, because another explorer may have changed the stored history since
+            if (String(event.target).startsWith('history:')) {
+              editor.setValue(event.detail.subItem.query)
+            }
             if (String(event.target).startsWith('limit:')) {
               await event.complete
               try {
@@ -363,12 +410,23 @@ export function createSqlExplorerLayout(opts = {}) {
             },
             { type: 'spacer' },
             {
-              type: 'button',
-              id: 'reopen',
-              text: 'Reopen last query',
-              onClick: function() {
-                editor.setValue(localStorage.getItem(sqlQueryStorageKey) ?? '')
+              type: 'menu',
+              id: 'history',
+              text: 'History',
+              icon: 'fa fa-clock-rotate-left',
+              tooltip: `The last ${historyLimit} executed queries`,
+              ...historyMenu(getHistory()),
+            },
+            {
+              type: 'menu-radio',
+              id: 'limit',
+              icon: 'fa fa-list-ol',
+              tooltip: 'Maximum rows to return',
+              text(item) {
+                return rowLimits.find(x => x.id == item.selected)?.text
               },
+              selected: getRowLimit(),
+              items: rowLimits,
             },
             {
               type: 'check',
@@ -381,17 +439,6 @@ export function createSqlExplorerLayout(opts = {}) {
                 await event.complete
                 setVimMode(event.detail.item.checked)
               },
-            },
-            {
-              type: 'menu-radio',
-              id: 'limit',
-              icon: 'fa fa-list-ol',
-              tooltip: 'Maximum rows to return',
-              text(item) {
-                return rowLimits.find(x => x.id == item.selected)?.text
-              },
-              selected: getRowLimit(),
-              items: rowLimits,
             },
           ],
         },
@@ -437,6 +484,43 @@ export function createSqlExplorerLayout(opts = {}) {
         },
       })
       editor.save = () => executeQuery()
+      // Esc also clears search highlights in vim normal mode, as in many vim configs;
+      // a keydown listener keeps Esc cancelling pending commands, which Vim.map('<Esc>') would break
+      editor.on('keydown', (cm, event) => {
+        if (event.key == 'Escape' && cm.getOption('keyMap') == 'vim') {
+          CodeMirror.Vim.handleEx(cm, 'nohlsearch')
+        }
+      })
+      // keep 10 lines visible around the cursor, like scrolloff=10
+      editor.setOption('cursorScrollMargin', editor.defaultTextHeight() * 10)
+      // vim normal and visual modes number lines relative to the cursor line, which keeps its own number
+      // (number + relativenumber); insert mode has its own 'vim-insert' keymap and shows plain numbers
+      let numberedFrom = null
+      const updateLineNumbers = cm => {
+        const current = cm.getOption('keyMap') == 'vim' ? cm.getCursor().line + 1 : 0
+        if (current === numberedFrom) {
+          return // the formatter redraws the whole gutter, so set it only when the cursor line changes
+        }
+        numberedFrom = current
+        cm.setOption('lineNumberFormatter', n => String(current && n != current ? Math.abs(n - current) : n))
+      }
+      editor.on('cursorActivity', updateLineNumbers)
+      editor.on('optionChange', (cm, option) => option == 'keyMap' && updateLineNumbers(cm))
+      updateLineNumbers(editor)
+      // yanks and deletes without a named register also go to the system clipboard, like clipboard=unnamedplus;
+      // the register controller is shared by all editors, so wrap it once
+      // optional chaining keeps the explorer working on pages that do not load the vim keymap
+      const registers = CodeMirror.Vim?.getRegisterController()
+      if (registers && !registers.w2clipboard) {
+        registers.w2clipboard = true
+        const pushText = registers.pushText
+        registers.pushText = function(name, ...args) {
+          pushText.call(this, name, ...args)
+          if (!name) {
+            navigator.clipboard?.writeText(this.unnamedRegister.toString()).catch(() => {})
+          }
+        }
+      }
       stopWatchingTheme = helpers.onDarkThemeChange(isDark => {
         editor.setOption('theme', isDark ? darkTheme : 'default')
       })
