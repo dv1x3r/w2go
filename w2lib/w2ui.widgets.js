@@ -350,9 +350,12 @@ export function createSqlExplorerLayout(opts = {}) {
       }
       const elapsed = ((performance.now() - startTime) / 1000).toFixed(3)
       const outcome = result ? 'Executed' : abortController.signal.aborted ? 'Cancelled' : 'Failed'
-      const truncatedBy = { rows: 'row limit', size: '50 MB limit' }[result?.truncated]
-      const truncated = truncatedBy ? `, showing the first ${result.total} rows (${truncatedBy})` : ''
-      grid.status(`Query ${outcome} ${elapsed} seconds${truncated}`)
+      let rows = ''
+      if (result?.truncated) {
+        rows = `, first ${w2utils.formatNumber(result.total, 0, true)} rows`
+        rows += result.truncated == 'size' ? ' (50 MB limit)' : ''
+      }
+      grid.status(`Query ${outcome} ${elapsed} seconds${rows}`)
     }
     finally {
       isRunning = false
