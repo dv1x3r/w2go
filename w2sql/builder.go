@@ -43,6 +43,10 @@ func Where(sb *sqlbuilder.SelectBuilder, r w2.GetGridRequest, mapping map[string
 
 	for _, s := range r.Search {
 		if field, ok := mapping[s.Field]; ok {
+			// spaces around pasted or typed text would otherwise find nothing
+			if v, ok := s.Value.(string); ok {
+				s.Value = strings.TrimSpace(v)
+			}
 			switch s.Operator {
 			case "=", "is":
 				c = append(c, sb.EQ(field, s.Value))

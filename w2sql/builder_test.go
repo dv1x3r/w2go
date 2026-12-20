@@ -50,6 +50,8 @@ func TestWhere(t *testing.T) {
 		{"ContainsPercentLiteral", []w2.GridSearch{{Field: "name", Operator: "contains", Value: "0%"}}, "AND", []int{5}},
 		{"BeginsUnderscoreLiteral", []w2.GridSearch{{Field: "name", Operator: "begins", Value: "a_"}}, "AND", []int{7}},
 		{"EndsEscapeCharLiteral", []w2.GridSearch{{Field: "name", Operator: "ends", Value: "!y"}}, "AND", []int{9}},
+		{"ContainsTrimsSpaces", []w2.GridSearch{{Field: "name", Operator: "contains", Value: " bc\t"}}, "AND", []int{1, 2, 3}},
+		{"ContainsOnlySpacesIgnored", []w2.GridSearch{{Field: "name", Operator: "contains", Value: "  "}}, "AND", []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
 		{"ContainsIgnoresCase", []w2.GridSearch{{Field: "name", Operator: "contains", Value: "PROGRESS"}}, "AND", []int{10}},
 		{"In", []w2.GridSearch{{Field: "id", Operator: "in", Value: []any{map[string]any{"id": 1}, map[string]any{"id": 4}}}}, "AND", []int{1, 4}},
 		{"NotIn", []w2.GridSearch{{Field: "id", Operator: "not in", Value: []any{map[string]any{"id": 1}}}}, "AND", []int{2, 3, 4, 5, 6, 7, 8, 9, 10}},
